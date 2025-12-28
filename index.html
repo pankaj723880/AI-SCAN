@@ -1,0 +1,978 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>A.E.G.I.S. | AI Vision System</title>
+    
+    <!-- TensorFlow.js (Updated to 4.x for better MoveNet support) -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.10.0/dist/tf.min.js"></script>
+    <!-- COCO-SSD for Objects -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+    <!-- Pose Detection for Gestures -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/pose-detection@2.1.3/dist/pose-detection.min.js"></script>
+
+    <!-- Tailwind CSS for Layout -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <style>
+        /* --- FUTURISTIC HUD STYLING --- */
+        @import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap');
+
+        :root {
+            --primary: #00f3ff;
+            --secondary: #0099ff;
+            --warning: #ffcc00;
+            --danger: #ff0055;
+            --bg-dark: #050510;
+            --grid-color: rgba(0, 243, 255, 0.1);
+        }
+
+        body {
+            background-color: var(--bg-dark);
+            color: var(--primary);
+            font-family: 'Share Tech Mono', monospace;
+            overflow: hidden;
+            margin: 0;
+            height: 100vh;
+        }
+
+        /* Scanlines Effect */
+        .scanlines {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: linear-gradient(to bottom, rgba(255,255,255,0), rgba(255,255,255,0) 50%, rgba(0,0,0,0.2) 50%, rgba(0,0,0,0.2));
+            background-size: 100% 4px;
+            pointer-events: none;
+            z-index: 10;
+        }
+
+        /* Vignette & CRT Glow */
+        .crt-overlay {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: radial-gradient(circle, rgba(0,0,0,0) 60%, rgba(0,0,0,0.6) 100%);
+            box-shadow: inset 0 0 50px rgba(0,0,0,0.5);
+            pointer-events: none;
+            z-index: 11;
+        }
+
+        /* Video/Canvas Container */
+        #viewport {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        video {
+            position: absolute;
+            min-width: 100%;
+            min-height: 100%;
+            width: auto;
+            height: auto;
+            object-fit: cover;
+            opacity: 0.6; /* Slight dim for UI pop */
+            filter: contrast(1.2) saturate(0.8) sepia(0.2);
+            transform: scaleX(-1); /* Mirror effect */
+        }
+
+        canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 5;
+            transform: scaleX(-1); /* Mirror overlay to match video */
+        }
+
+        /* HUD Elements */
+        .hud-panel {
+            position: absolute;
+            border: 1px solid var(--primary);
+            background: rgba(5, 5, 16, 0.7);
+            padding: 10px;
+            backdrop-filter: blur(4px);
+            z-index: 20;
+            box-shadow: 0 0 10px var(--primary);
+        }
+
+        .corner-tl { top: 20px; left: 20px; border-top-left-radius: 15px; }
+        .corner-tr { top: 20px; right: 20px; border-top-right-radius: 15px; text-align: right; }
+        .corner-bl { bottom: 20px; left: 20px; border-bottom-left-radius: 15px; width: 300px;}
+        .corner-br { bottom: 20px; right: 20px; border-bottom-right-radius: 15px; }
+        
+        /* Center Top: Mission Objective */
+        .panel-center-top {
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 400px;
+            max-width: 90%;
+            text-align: center;
+            border-bottom-left-radius: 15px;
+            border-bottom-right-radius: 15px;
+        }
+
+        /* Center Bottom: Gemini Analysis Result */
+        .panel-center-bottom {
+            bottom: 80px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 500px;
+            max-width: 90%;
+            min-height: 100px;
+            border-radius: 10px;
+            display: none; /* Hidden by default */
+        }
+
+        .bar-container {
+            width: 100%;
+            height: 6px;
+            background: #1a1a2e;
+            margin-top: 5px;
+            position: relative;
+        }
+        .bar-fill {
+            height: 100%;
+            background: var(--primary);
+            width: 0%;
+            transition: width 0.2s ease, background-color 0.2s;
+        }
+
+        .scrolling-log {
+            height: 100px;
+            overflow: hidden;
+            font-size: 12px;
+            color: rgba(0, 243, 255, 0.7);
+            border-top: 1px dashed var(--primary);
+            margin-top: 5px;
+        }
+
+        .blink { animation: blinker 1s linear infinite; }
+        @keyframes blinker { 50% { opacity: 0; } }
+
+        /* Startup Modal */
+        #startup-modal {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: #000;
+            z-index: 100;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            text-align: center;
+        }
+
+        .loader {
+            border: 4px solid #111;
+            border-top: 4px solid var(--primary);
+            border-radius: 50%;
+            width: 50px;
+            height: 50px;
+            animation: spin 1s linear infinite;
+            margin-bottom: 20px;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+
+        .reticle {
+            position: absolute;
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            background: 
+                linear-gradient(to right, var(--primary) 2px, transparent 2px) 0 0,
+                linear-gradient(to bottom, var(--primary) 2px, transparent 2px) 0 0,
+                linear-gradient(to left, var(--primary) 2px, transparent 2px) 100% 0,
+                linear-gradient(to bottom, var(--primary) 2px, transparent 2px) 100% 0,
+                linear-gradient(to left, var(--primary) 2px, transparent 2px) 100% 100%,
+                linear-gradient(to top, var(--primary) 2px, transparent 2px) 100% 100%,
+                linear-gradient(to right, var(--primary) 2px, transparent 2px) 0 100%,
+                linear-gradient(to top, var(--primary) 2px, transparent 2px) 0 100%;
+            background-size: 20px 20px;
+            background-repeat: no-repeat;
+            opacity: 0.5;
+        }
+
+        .metric-label { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 1px; color: #888; }
+        .metric-value { font-size: 1.2rem; font-weight: bold; }
+
+        /* Command Input Area */
+        .cmd-container {
+            position: absolute;
+            bottom: 15px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 50;
+            display: flex;
+            align-items: center;
+            width: 500px;
+            max-width: 90%;
+            gap: 10px;
+        }
+
+        #cmd-input {
+            flex-grow: 1;
+            background: rgba(0, 0, 0, 0.8);
+            border: 1px solid var(--primary);
+            color: var(--primary);
+            padding: 10px;
+            font-family: 'Share Tech Mono', monospace;
+            font-size: 1rem;
+            outline: none;
+            clip-path: polygon(5% 0, 100% 0, 100% 100%, 0% 100%);
+        }
+        #cmd-input::placeholder { color: rgba(0, 243, 255, 0.3); }
+
+        #tactical-btn {
+            background: var(--primary);
+            border: 1px solid var(--primary);
+            color: #000;
+            padding: 10px 15px;
+            font-family: 'Share Tech Mono', monospace;
+            font-weight: bold;
+            cursor: pointer;
+            text-transform: uppercase;
+            white-space: nowrap;
+            clip-path: polygon(10% 0, 100% 0, 90% 100%, 0% 100%);
+            transition: all 0.3s;
+        }
+        #tactical-btn:hover {
+            box-shadow: 0 0 15px var(--primary);
+            background: #fff;
+        }
+        #tactical-btn:disabled {
+            background: #333;
+            border-color: #555;
+            color: #555;
+            cursor: not-allowed;
+            box-shadow: none;
+        }
+
+        .typing-cursor::after {
+            content: '█';
+            animation: blinker 1s step-end infinite;
+            margin-left: 2px;
+        }
+
+        #mission-text {
+            color: var(--warning);
+            font-size: 0.9rem;
+            text-shadow: 0 0 5px var(--warning);
+        }
+        
+        .gen-mission-btn {
+            font-size: 0.6rem;
+            border: 1px solid var(--warning);
+            color: var(--warning);
+            background: transparent;
+            padding: 2px 5px;
+            margin-top: 5px;
+            cursor: pointer;
+        }
+        .gen-mission-btn:hover { background: rgba(255, 204, 0, 0.2); }
+
+    </style>
+</head>
+<body>
+
+    <!-- VISUAL EFFECTS -->
+    <div class="scanlines"></div>
+    <div class="crt-overlay"></div>
+
+    <!-- STARTUP SCREEN -->
+    <div id="startup-modal">
+        <div class="text-3xl font-bold mb-4 tracking-widest text-white">A.E.G.I.S. SYSTEM</div>
+        <div id="loader-spinner" class="loader"></div>
+        <div id="status-text" class="text-sm text-gray-400 max-w-md px-4">INITIALIZING NEURAL NETWORKS...</div>
+        <button id="start-btn" class="hidden mt-8 px-8 py-3 border border-[#00f3ff] text-[#00f3ff] hover:bg-[#00f3ff] hover:text-black transition uppercase tracking-widest font-bold">
+            Initialize System
+        </button>
+        <p class="mt-4 text-xs text-gray-600">
+            DISCLAIMER: This is a research demo. No data is stored. Do not use for law enforcement.
+        </p>
+    </div>
+
+    <!-- MAIN VIEWPORT -->
+    <div id="viewport">
+        <!-- Added autoplay to help with permission handling policies -->
+        <video id="webcam" playsinline muted autoplay></video>
+        <canvas id="overlay"></canvas>
+        <div class="reticle"></div>
+    </div>
+
+    <!-- MAIN ACTION BAR -->
+    <div class="cmd-container">
+        <div class="text-[#00f3ff] font-bold mr-2">&gt;_</div>
+        <input type="text" id="cmd-input" placeholder="ENTER QUERY OR COMMAND..." autocomplete="off">
+        <button id="tactical-btn">SCAN</button>
+    </div>
+
+    <!-- HUD PANELS -->
+    
+    <!-- Top Center: Mission Objective (New Feature) -->
+    <div class="hud-panel panel-center-top">
+        <div class="text-xs font-bold text-gray-400 mb-1">CURRENT MISSION OBJECTIVE</div>
+        <div id="mission-text">PENDING ASSIGNMENT...</div>
+        <button id="gen-mission-btn" class="gen-mission-btn">✨ GENERATE NEW ORDERS</button>
+    </div>
+
+    <!-- Top Left: System Status -->
+    <div class="hud-panel corner-tl w-64">
+        <div class="flex justify-between items-center mb-2">
+            <span class="text-xs font-bold">SYS.STATUS</span>
+            <span class="text-xs text-green-400 blink">ONLINE</span>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+            <div>
+                <div class="metric-label">FPS</div>
+                <div class="metric-value" id="fps-counter">00</div>
+            </div>
+            <div>
+                <div class="metric-label">LATENCY</div>
+                <div class="metric-value" id="latency-counter">0ms</div>
+            </div>
+        </div>
+        <div class="mt-2">
+            <div class="metric-label">CPU LOAD</div>
+            <div class="bar-container">
+                <div class="bar-fill" style="width: 45%; animation: pulse 2s infinite;"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Top Right: Environment Data -->
+    <div class="hud-panel corner-tr w-64">
+        <div class="text-xs font-bold mb-2">ENV.ANALYSIS</div>
+        <div class="text-right">
+            <div class="metric-label">OBJECTS DETECTED</div>
+            <div class="metric-value text-[#00f3ff]" id="obj-count">0</div>
+        </div>
+        <div class="text-right mt-2">
+            <div class="metric-label">HIGHEST RISK</div>
+            <div class="metric-value" id="risk-score">0.00</div>
+        </div>
+        <div class="text-xs mt-1 text-gray-400" id="risk-reason">NO THREAT</div>
+    </div>
+
+    <!-- Center Bottom: Gemini Analysis Result -->
+    <div class="hud-panel panel-center-bottom" id="gemini-panel">
+        <div class="flex justify-between border-b border-[#00f3ff] mb-2 pb-1">
+            <span class="text-xs font-bold text-[#00f3ff]">TACTICAL_INSIGHT.AI (OPENROUTER)</span>
+            <span id="gemini-status" class="text-xs text-gray-400">STANDBY</span>
+        </div>
+        <div id="gemini-output" class="text-sm leading-relaxed text-white font-mono h-32 overflow-y-auto typing-cursor">
+            // AWAITING UPLINK...
+        </div>
+    </div>
+
+    <!-- Bottom Left: Logs -->
+    <div class="hud-panel corner-bl">
+        <div class="text-xs font-bold mb-1">EVENT.LOG</div>
+        <div class="scrolling-log" id="sys-log">
+            <div>> SYSTEM BOOT_</div>
+            <div>> WAITING FOR INPUT_</div>
+        </div>
+    </div>
+
+    <!-- Bottom Right: Active Mode -->
+    <div class="hud-panel corner-br">
+        <div class="text-xs font-bold">MODE</div>
+        <div class="text-xl text-[#00f3ff]">SURVEILLANCE</div>
+        <div class="text-xs text-gray-400 mt-1">V 3.1.0 OPENROUTER</div>
+    </div>
+
+    <script>
+        // --- CONFIGURATION ---
+        const CONFIG = {
+            riskThresholds: { low: 0.3, med: 0.6, high: 0.8 },
+            colors: {
+                neutral: '#00f3ff',
+                person: '#ffffff',
+                animal: '#00ff99',
+                riskLow: '#ffcc00',
+                riskHigh: '#ff0055',
+                skeleton: 'rgba(0, 243, 255, 0.6)'
+            },
+            // Objects that increase risk score
+            threatObjects: ['knife', 'baseball bat', 'scissors', 'gun'],
+            // Objects that are just interesting
+            commonObjects: ['cell phone', 'laptop', 'backpack', 'book']
+        };
+
+        const API_KEY = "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";
+
+        // --- STATE MANAGEMENT ---
+        const state = {
+            objectModel: null,
+            poseModel: null,
+            video: null,
+            canvas: null,
+            ctx: null,
+            isStreaming: false,
+            detections: [],
+            poses: [],
+            fps: 0,
+            lastFrameTime: 0,
+            frameBuffer: [], 
+            riskScore: 0,
+            isAnalyzing: false,
+            currentClasses: new Set(),
+            frameCount: 0
+        };
+
+        // --- DOM ELEMENTS ---
+        const els = {
+            video: document.getElementById('webcam'),
+            canvas: document.getElementById('overlay'),
+            status: document.getElementById('status-text'),
+            startBtn: document.getElementById('start-btn'),
+            loader: document.getElementById('loader-spinner'),
+            modal: document.getElementById('startup-modal'),
+            fps: document.getElementById('fps-counter'),
+            latency: document.getElementById('latency-counter'),
+            objCount: document.getElementById('obj-count'),
+            riskScore: document.getElementById('risk-score'),
+            riskReason: document.getElementById('risk-reason'),
+            log: document.getElementById('sys-log'),
+            tacticalBtn: document.getElementById('tactical-btn'),
+            cmdInput: document.getElementById('cmd-input'),
+            genMissionBtn: document.getElementById('gen-mission-btn'),
+            missionText: document.getElementById('mission-text'),
+            geminiPanel: document.getElementById('gemini-panel'),
+            geminiOutput: document.getElementById('gemini-output'),
+            geminiStatus: document.getElementById('gemini-status')
+        };
+
+        // --- LOGGING SYSTEM ---
+        function log(msg) {
+            const div = document.createElement('div');
+            div.innerText = `> ${msg.toUpperCase()}`;
+            els.log.prepend(div);
+            if (els.log.children.length > 8) els.log.lastChild.remove();
+        }
+
+        // --- INITIALIZATION ---
+        async function init() {
+            try {
+                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                     throw new Error("Browser API not supported (Ensure HTTPS)");
+                }
+
+                els.status.innerText = "TUNING TENSORFLOW KERNELS...";
+                // Setup Backend
+                await tf.setBackend('webgl');
+                await tf.ready();
+
+                // Load Models in Parallel
+                els.status.innerText = "LOADING MULTI-MODEL NEURAL NET...";
+                
+                const [objModel, poseDetector] = await Promise.all([
+                    cocoSsd.load(),
+                    poseDetection.createDetector(poseDetection.SupportedModels.MoveNet, {
+                        modelType: poseDetection.movenet.modelType.SINGLEPOSE_LIGHTNING // Fast model
+                    })
+                ]);
+
+                state.objectModel = objModel;
+                state.poseModel = poseDetector;
+                
+                els.status.innerText = "SYSTEM READY. WAITING FOR CAMERA.";
+                els.loader.style.display = 'none';
+                els.startBtn.classList.remove('hidden');
+
+                els.startBtn.addEventListener('click', startSystem);
+                
+                // Feature Listeners
+                els.tacticalBtn.addEventListener('click', () => performTacticalAnalysis());
+                els.genMissionBtn.addEventListener('click', generateMissionObjective);
+                
+                // Command Line Listener
+                els.cmdInput.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter') {
+                        const query = els.cmdInput.value.trim();
+                        if (query) {
+                            performTacticalAnalysis(query);
+                            els.cmdInput.value = '';
+                        }
+                    }
+                });
+
+            } catch (err) {
+                els.status.innerText = "ERROR: " + err.message;
+                els.status.style.color = "red";
+                els.loader.style.display = 'none';
+                console.error(err);
+            }
+        }
+
+        async function startSystem() {
+            try {
+                els.status.innerText = "REQUESTING OPTICAL FEED...";
+                let stream;
+                try {
+                    stream = await navigator.mediaDevices.getUserMedia({
+                        video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
+                        audio: false
+                    });
+                } catch (e) {
+                    console.warn("Optimal constraints failed, trying fallback...", e);
+                    stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+                }
+
+                state.video = els.video;
+                state.video.srcObject = stream;
+                await new Promise((resolve) => { state.video.onloadedmetadata = () => { resolve(); }; });
+                state.video.play();
+                
+                state.canvas = els.canvas;
+                state.ctx = state.canvas.getContext('2d');
+                state.canvas.width = state.video.videoWidth;
+                state.canvas.height = state.video.videoHeight;
+
+                els.modal.style.display = 'none';
+                state.isStreaming = true;
+                log("Camera feed established");
+                log("Gesture recognition active");
+                
+                // Auto generate initial mission
+                setTimeout(generateMissionObjective, 2000);
+
+                predictLoop();
+                renderLoop();
+
+            } catch (err) {
+                console.error("Camera Init Error:", err);
+                els.loader.style.display = 'none';
+                els.status.style.color = "var(--danger)";
+                els.status.innerText = "SYSTEM FAILURE: " + err.message;
+                els.startBtn.innerText = "RETRY INITIALIZATION";
+                els.startBtn.classList.remove('hidden');
+            }
+        }
+
+        // --- OPENROUTER / LLM INTEGRATION ---
+
+        async function performTacticalAnalysis(customQuery = null) {
+            if (state.isAnalyzing) return;
+            state.isAnalyzing = true;
+
+            els.tacticalBtn.disabled = true;
+            els.tacticalBtn.innerText = "UPLINKING...";
+            els.geminiPanel.style.display = 'block';
+            els.geminiStatus.innerText = "ENCRYPTING DATA STREAM...";
+            els.geminiOutput.innerText = "";
+            log(customQuery ? "QUERY SENT: " + customQuery : "INITIATING TACTICAL UPLINK");
+
+            try {
+                const captureCanvas = document.createElement('canvas');
+                captureCanvas.width = state.video.videoWidth;
+                captureCanvas.height = state.video.videoHeight;
+                const captureCtx = captureCanvas.getContext('2d');
+                captureCtx.translate(captureCanvas.width, 0);
+                captureCtx.scale(-1, 1);
+                captureCtx.drawImage(state.video, 0, 0, captureCanvas.width, captureCanvas.height);
+                // Standard data URL includes "data:image/jpeg;base64,..."
+                const dataUrl = captureCanvas.toDataURL('image/jpeg', 0.8);
+
+                els.geminiStatus.innerText = "ANALYZING VISUAL DATA...";
+                
+                let prompt = "You are A.E.G.I.S., an advanced AI tactical vision system. Analyze this image. Identify key objects, potential hazards, and the general vibe. Keep it brief, futuristic, and military-style. Don't use markdown bolding. Format as: [SCAN]: ... [THREATS]: ... [ADVICE]: ...";
+                
+                if (customQuery) {
+                    prompt = `You are A.E.G.I.S., a tactical AI. The user is asking: "${customQuery}". Answer specificially based on the image. Keep it brief and robotic.`;
+                }
+
+                const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+                    method: "POST",
+                    headers: {
+                        "Authorization": `Bearer ${API_KEY}`,
+                        "HTTP-Referer": "https://aegis-system.ai", // Required by OpenRouter
+                        "X-Title": "AEGIS System",
+                        "Content-Type": "application/json"
+                    },
+                    body: JSON.stringify({
+                        "model": "google/gemini-2.0-flash-exp:free", // Fast, free vision model on OpenRouter
+                        "messages": [
+                            {
+                                "role": "user",
+                                "content": [
+                                    {
+                                        "type": "text",
+                                        "text": prompt
+                                    },
+                                    {
+                                        "type": "image_url",
+                                        "image_url": {
+                                            "url": dataUrl
+                                        }
+                                    }
+                                ]
+                            }
+                        ]
+                    })
+                });
+
+                if (!response.ok) {
+                    const errorText = await response.text();
+                    throw new Error(`API Error: ${response.status} - ${errorText}`);
+                }
+
+                const data = await response.json();
+                const analysisText = data.choices?.[0]?.message?.content || "NO INTELLIGENCE RETRIEVED.";
+
+                els.geminiStatus.innerText = "TRANSMISSION RECEIVED";
+                await typeWriter(analysisText, els.geminiOutput);
+                
+                if (!customQuery) await speakText(analysisText);
+
+            } catch (error) {
+                console.error("OpenRouter Error:", error);
+                els.geminiOutput.innerText = "UPLINK FAILED: " + error.message;
+                els.geminiStatus.innerText = "CONNECTION LOST";
+            } finally {
+                state.isAnalyzing = false;
+                els.tacticalBtn.disabled = false;
+                els.tacticalBtn.innerText = "SCAN";
+                setTimeout(() => { els.geminiStatus.innerText = "STANDBY"; }, 3000);
+            }
+        }
+
+        async function generateMissionObjective() {
+            els.genMissionBtn.innerText = "CALCULATING...";
+            els.missionText.innerText = "SYNCHRONIZING WITH HQ...";
+            
+            try {
+                const detectedList = Array.from(state.currentClasses).join(", ") || "Unknown Environment";
+                
+                const prompt = `System: You are a cyberpunk mission control AI. 
+                Context: The field agent has detected the following objects: [${detectedList}].
+                Task: Generate a short, cryptic, single-sentence mission objective based on these items. Make it sound like a spy or special ops mission.
+                Example: 'Subject with backpack identified. Intercept data package.'
+                Output: Just the mission sentence.`;
+
+                const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+                    method: "POST",
+                    headers: {
+                        "Authorization": `Bearer ${API_KEY}`,
+                        "HTTP-Referer": "https://aegis-system.ai",
+                        "X-Title": "AEGIS System",
+                        "Content-Type": "application/json"
+                    },
+                    body: JSON.stringify({
+                        "model": "google/gemini-2.0-flash-exp:free",
+                        "messages": [
+                            {
+                                "role": "user",
+                                "content": prompt
+                            }
+                        ]
+                    })
+                });
+
+                if (!response.ok) throw new Error("API Error");
+
+                const data = await response.json();
+                const mission = data.choices?.[0]?.message?.content || "SURVEILLANCE MODE ACTIVE.";
+                
+                els.missionText.innerText = mission.toUpperCase();
+                log("NEW ORDERS RECEIVED");
+
+            } catch (e) {
+                console.error("Mission Gen Error", e);
+                els.missionText.innerText = "OFFLINE MODE. OBSERVE AND REPORT.";
+            } finally {
+                els.genMissionBtn.innerText = "✨ GENERATE NEW ORDERS";
+            }
+        }
+
+        async function typeWriter(text, element) {
+            element.innerText = "";
+            const chars = text.split('');
+            for (let i = 0; i < chars.length; i++) {
+                element.innerText += chars[i];
+                element.scrollTop = element.scrollHeight;
+                await new Promise(r => setTimeout(r, Math.random() * 20 + 10));
+            }
+        }
+
+        // Updated Speak Text using Browser Native TTS (No Key Required)
+        async function speakText(text) {
+            try {
+                if (!window.speechSynthesis) return;
+
+                // Cancel any ongoing speech
+                window.speechSynthesis.cancel();
+
+                const utterance = new SpeechSynthesisUtterance(text);
+                utterance.rate = 1.1; // Slightly faster for robotic feel
+                utterance.pitch = 0.9; // Slightly deeper
+
+                // Try to find a good voice
+                const voices = window.speechSynthesis.getVoices();
+                // Prefer Google US English or Microsoft David/Mark
+                const preferredVoice = voices.find(v => v.name.includes("Google US English") || v.name.includes("Microsoft David")) || voices[0];
+                
+                if (preferredVoice) utterance.voice = preferredVoice;
+
+                window.speechSynthesis.speak(utterance);
+            } catch (e) { console.warn("TTS Error:", e); }
+        }
+
+        // --- INTELLIGENCE LAYER (MULTI-MODEL) ---
+
+        async function predictLoop() {
+            if (!state.isStreaming) return;
+
+            const startT = performance.now();
+
+            // Interleaved Processing for Performance
+            // Frame Even: Detect Objects (COCO-SSD)
+            // Frame Odd:  Detect Pose (MoveNet)
+            
+            if (state.frameCount % 2 === 0) {
+                // Object Detection (Slightly lowered threshold for better recall)
+                const predictions = await state.objectModel.detect(state.video, 20, 0.55);
+                state.detections = predictions;
+                
+                // Update observed classes for Mission Generator
+                state.currentClasses.clear();
+                predictions.forEach(p => state.currentClasses.add(p.class));
+                
+                calculateRisk(predictions);
+            } else {
+                // Pose Detection
+                const poses = await state.poseModel.estimatePoses(state.video);
+                state.poses = poses;
+            }
+
+            state.frameCount++;
+            const endT = performance.now();
+            els.latency.innerText = `${Math.round(endT - startT)}ms`;
+
+            requestAnimationFrame(predictLoop);
+        }
+
+        function calculateRisk(detections) {
+            let score = 0;
+            let factors = [];
+            let personCount = 0;
+
+            detections.forEach(d => {
+                if (CONFIG.threatObjects.includes(d.class)) {
+                    score += 0.5;
+                    factors.push(`DETECTED: ${d.class.toUpperCase()}`);
+                }
+                if (d.class === 'person') {
+                    personCount++;
+                    score += 0.1;
+                }
+            });
+
+            if (personCount > 2) {
+                score += 0.2;
+                factors.push("CROWD DETECTED");
+            }
+
+            // Integrate Pose Risk
+            if (state.poses.length > 0) {
+                const gesture = analyzeGesture(state.poses[0].keypoints);
+                if (gesture === 'HANDS UP') {
+                     // Usually surrendering or safe, but high intensity
+                     factors.push("GESTURE: HANDS UP");
+                }
+                if (gesture === 'CROUCHING') {
+                     score += 0.1;
+                     factors.push("GESTURE: CROUCHING");
+                }
+            }
+
+            state.riskScore = Math.min(score, 1.0);
+            updateRiskUI(state.riskScore, factors);
+        }
+
+        function analyzeGesture(keypoints) {
+            const find = (name) => keypoints.find(kp => kp.name === name);
+            const nose = find('nose');
+            const leftWrist = find('left_wrist');
+            const rightWrist = find('right_wrist');
+            const leftShoulder = find('left_shoulder');
+            const rightShoulder = find('right_shoulder');
+            
+            if (!nose || !leftWrist || !rightWrist) return null;
+
+            // Hands Up Detection
+            if (leftWrist.y < nose.y && rightWrist.y < nose.y) {
+                return 'HANDS UP';
+            }
+
+            // Crouching (Simple Heuristic based on compactness)
+            // We can check if shoulders are lower than expected relative to width, but aspect ratio in obj detection is better
+            
+            return null;
+        }
+
+        function updateRiskUI(score, factors) {
+            els.riskScore.innerText = score.toFixed(2);
+            let color = CONFIG.colors.neutral;
+            let reason = "SAFE ENVIRONMENT";
+
+            if (score > CONFIG.riskThresholds.high) {
+                color = CONFIG.colors.riskHigh;
+                reason = "HIGH ALERT: " + factors.join(", ");
+                if(Math.random() > 0.99) log("WARNING: ELEVATED THREAT");
+            } else if (score > CONFIG.riskThresholds.low) {
+                color = CONFIG.colors.riskLow;
+                reason = "CAUTION: " + factors.join(", ");
+            }
+
+            els.riskScore.style.color = color;
+            els.riskReason.innerText = reason;
+            els.riskReason.style.color = color;
+        }
+
+        // --- RENDER LAYER ---
+
+        function renderLoop() {
+            const ctx = state.ctx;
+            const width = state.canvas.width;
+            const height = state.canvas.height;
+
+            ctx.clearRect(0, 0, width, height);
+            drawGrid(ctx, width, height);
+            els.objCount.innerText = state.detections.length;
+
+            // 1. Draw Poses (Skeletons) - "Gesture Scan"
+            if (state.poses && state.poses.length > 0) {
+                state.poses.forEach(pose => {
+                    // Only draw if confidence is decent
+                    if (pose.score > 0.3) {
+                        drawSkeleton(ctx, pose.keypoints);
+                        const gesture = analyzeGesture(pose.keypoints);
+                        if (gesture) {
+                            // Find nose for label position
+                            const nose = pose.keypoints.find(k => k.name === 'nose');
+                            if(nose) drawLabel(ctx, nose.x, nose.y - 50, gesture, pose.score, CONFIG.colors.warning);
+                        }
+                    }
+                });
+            }
+
+            // 2. Draw Objects
+            state.detections.forEach(d => {
+                const [x, y, w, h] = d.bbox;
+                const center = { x: x + w/2, y: y + h/2 };
+
+                let strokeColor = CONFIG.colors.neutral;
+                if (d.class === 'person') strokeColor = CONFIG.colors.person;
+                if (['cat', 'dog', 'horse'].includes(d.class)) strokeColor = CONFIG.colors.animal;
+                if (CONFIG.threatObjects.includes(d.class)) strokeColor = CONFIG.colors.riskHigh;
+
+                drawBracketBox(ctx, x, y, w, h, strokeColor);
+
+                ctx.beginPath();
+                ctx.moveTo(width/2, height/2);
+                ctx.lineTo(center.x, center.y);
+                ctx.strokeStyle = `rgba(${hexToRgb(strokeColor)}, 0.2)`;
+                ctx.lineWidth = 1;
+                ctx.stroke();
+
+                drawLabel(ctx, x, y, d.class, d.score, strokeColor);
+
+                if (Math.random() > 0.8) {
+                    drawParticles(ctx, x, y, w, h, strokeColor);
+                }
+            });
+
+            const now = performance.now();
+            const delta = now - state.lastFrameTime;
+            state.fps = Math.round(1000 / delta);
+            state.lastFrameTime = now;
+            els.fps.innerText = state.fps;
+
+            requestAnimationFrame(renderLoop);
+        }
+
+        // --- DRAWING UTILITIES ---
+
+        function drawGrid(ctx, w, h) {
+            ctx.strokeStyle = 'rgba(0, 243, 255, 0.05)';
+            ctx.lineWidth = 1;
+            const step = 50;
+            ctx.beginPath();
+            for(let x=0; x<w; x+=step) { ctx.moveTo(x,0); ctx.lineTo(x,h); }
+            for(let y=0; y<h; y+=step) { ctx.moveTo(0,y); ctx.lineTo(w,y); }
+            ctx.stroke();
+        }
+
+        function drawSkeleton(ctx, keypoints) {
+            const connect = (a, b) => {
+                const p1 = keypoints.find(k => k.name === a);
+                const p2 = keypoints.find(k => k.name === b);
+                if (p1 && p2 && p1.score > 0.3 && p2.score > 0.3) {
+                    ctx.beginPath();
+                    ctx.moveTo(p1.x, p1.y);
+                    ctx.lineTo(p2.x, p2.y);
+                    ctx.strokeStyle = CONFIG.colors.skeleton;
+                    ctx.lineWidth = 2;
+                    ctx.stroke();
+                }
+            };
+
+            // Arms
+            connect('left_shoulder', 'left_elbow');
+            connect('left_elbow', 'left_wrist');
+            connect('right_shoulder', 'right_elbow');
+            connect('right_elbow', 'right_wrist');
+            connect('left_shoulder', 'right_shoulder');
+            
+            // Body
+            connect('left_shoulder', 'left_hip');
+            connect('right_shoulder', 'right_hip');
+            connect('left_hip', 'right_hip');
+        }
+
+        function drawBracketBox(ctx, x, y, w, h, color) {
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 2;
+            const lineLen = Math.min(w, h) * 0.2;
+            ctx.beginPath();
+            ctx.moveTo(x, y + lineLen); ctx.lineTo(x, y); ctx.lineTo(x + lineLen, y);
+            ctx.moveTo(x + w - lineLen, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + lineLen);
+            ctx.moveTo(x + w, y + h - lineLen); ctx.lineTo(x + w, y + h); ctx.lineTo(x + w - lineLen, y + h);
+            ctx.moveTo(x + lineLen, y + h); ctx.lineTo(x, y + h); ctx.lineTo(x, y + h - lineLen);
+            ctx.stroke();
+            ctx.fillStyle = `rgba(${hexToRgb(color)}, 0.1)`;
+            ctx.fillRect(x, y, w, h);
+        }
+
+        function drawLabel(ctx, x, y, text, confidence, color) {
+            const label = `${text.toUpperCase()} [${Math.round(confidence * 100)}%]`;
+            ctx.font = '12px "Share Tech Mono"';
+            const textWidth = ctx.measureText(label).width + 10;
+            ctx.fillStyle = color;
+            ctx.fillRect(x, y - 20, textWidth, 20);
+            ctx.fillStyle = '#000';
+            ctx.fillText(label, x + 5, y - 6);
+        }
+
+        function drawParticles(ctx, x, y, w, h, color) {
+            const px = x + Math.random() * w;
+            const py = y + Math.random() * h;
+            ctx.fillStyle = color;
+            ctx.fillRect(px, py, 2, 2);
+        }
+
+        function hexToRgb(hex) {
+            const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
+            return result ? `${parseInt(result[1], 16)}, ${parseInt(result[2], 16)}, ${parseInt(result[3], 16)}` : '0, 243, 255';
+        }
+
+        window.onload = init;
+
+    </script>
+</body>
+</html>
